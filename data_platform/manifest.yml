@@ -1,0 +1,73 @@
+# projects/sales/manifest.yml
+manifest_version: 2
+type: DCM_PROJECT
+default_target: DEV
+ 
+targets:
+  DEV:
+    account_identifier: YILOLQH-RETAILCO_DEV
+    project_name: DCM_ADMIN.PROJECTS.SALES_DEV       # <DOMAIN>_DEV
+    project_owner: DCM_DATA_DEPLOYER
+    templating_config: DEV
+  PROD:
+    account_identifier: YILOLQH-RETAILCO_PROD
+    project_name: DCM_ADMIN.PROJECTS.SALES_PROD      # <DOMAIN>_PROD
+    project_owner: DCM_DATA_DEPLOYER
+    templating_config: PROD
+ 
+templating:
+  defaults:
+    env_suffix: "_DEV"
+    retention_days: 1
+    wh_size: "XSMALL"
+    wh_auto_suspend: 60
+    storage_integration: "S3_LANDING_INT"
+    s3_bucket: "s3://retailco-landing-dev"
+    databases:                       # this domain only: keep it to about 15 entries
+      - name: SALES_DB
+        comment: "Orders and returns from the e-commerce platform"
+        s3_folder: "sales/sales_db"   # unique across all projects; domain prefix first
+        tables:
+          - name: ORDERS
+            s3_prefix: "orders/"
+            key: ORDER_ID
+            share: true
+            columns:
+              - {name: ORDER_ID, path: "order_id", type: "NUMBER(38,0)", public: true}
+              - {name: CUSTOMER_ID, path: "customer_id", type: "NUMBER(38,0)", public: true}
+              - {name: ORDER_TS, path: "order_ts", type: "TIMESTAMP_NTZ", public: true}
+              - {name: STATUS, path: "status", type: "VARCHAR(20)", public: true}
+              - {name: AMOUNT_USD, path: "amount_usd", type: "NUMBER(12,2)", public: true}
+              - {name: CARD_LAST4, path: "payment.card_last4", type: "VARCHAR(4)", public: false}
+          - name: RETURNS
+            s3_prefix: "returns/"
+            key: RETURN_ID
+            share: false
+            columns:
+              - {name: RETURN_ID, path: "return_id", type: "NUMBER(38,0)", public: true}
+              - {name: ORDER_ID, path: "order_id", type: "NUMBER(38,0)", public: true}
+              - {name: RETURNED_TS, path: "returned_ts", type: "TIMESTAMP_NTZ", public: true}
+              - {name: REASON, path: "reason", type: "VARCHAR(200)", public: true}
+      - name: POS_DB
+        comment: "Store point-of-sale transactions"
+        s3_folder: "sales/pos_db"
+        tables:
+          - name: TRANSACTIONS
+            s3_prefix: "transactions/"
+            key: TXN_ID
+            share: false
+            columns:
+              - {name: TXN_ID, path: "txn_id", type: "NUMBER(38,0)", public: true}
+              - {name: STORE_ID, path: "store_id", type: "NUMBER(38,0)", public: true}
+              - {name: TXN_TS, path: "txn_ts", type: "TIMESTAMP_NTZ", public: true}
+              - {name: AMOUNT_USD, path: "amount_usd", type: "NUMBER(12,2)", public: true}
+      # ... the other sales databases, same shape
+ 
+  configurations:
+    DEV: {}                          # defaults are the DEV values
+    PROD:
+      env_suffix: ""
+      retention_days: 30
+      wh_size: "SMALL"
+      s3_bucket: "s3://retailco-landing-prod"
+

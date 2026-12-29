@@ -1,0 +1,49 @@
+# .github/workflows/dcm-deploy.yml
+name: DCM deploy
+on:
+  push:
+    branches: [main]
+    paths: ["data_platform/**"]
+concurrency: dcm-deploy                # one deployment at a time
+ 
+permissions:
+  id-token: write
+  contents: read
+ 
+jobs:
+  deploy-dev:
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: snowflakedb/snowflake-actions@v3
+        with: { use-oidc: true, cli-version: "3.16" }
+      - name: Plan, guard, deploy DEV
+        env:
+          SNOWFLAKE_ACCOUNT:   ${{ vars.SNOWFLAKE_ACCOUNT }}
+          SNOWFLAKE_USER:      ${{ vars.SNOWFLAKE_USER }}
+          SNOWFLAKE_ROLE:      DCM_DATA_DEPLOYER
+          SNOWFLAKE_WAREHOUSE: DCM_CI_WH
+        run: |
+          snow dcm plan   --from data_platform --target DEV --save-output -x
+          python ci/check_plan_drops.py data_platform/out
+          snow dcm deploy --from data_platform --target DEV --alias "${{ github.sha }}" -x
+ 
+  deploy-prod:
+    needs: deploy-dev
+    runs-on: ubuntu-latest
+    environment: prod                  # required reviewers approve here
+    steps:
+      - uses: actions/checkout@v4
+      - uses: snowflakedb/snowflake-actions@v3
+        with: { use-oidc: true, cli-version: "3.16" }
+      - name: Plan, guard, deploy PROD
+        env:
+          SNOWFLAKE_ACCOUNT:   ${{ vars.SNOWFLAKE_ACCOUNT }}
+          SNOWFLAKE_USER:      ${{ vars.SNOWFLAKE_USER }}
+          SNOWFLAKE_ROLE:      DCM_DATA_DEPLOYER
+          SNOWFLAKE_WAREHOUSE: DCM_CI_WH
+        run: |
+          snow dcm plan   --from data_platform --target PROD --save-output -x
+          python ci/check_plan_drops.py data_platform/out
+          snow dcm deploy --from data_platform --target PROD --alias "${{ github.sha }}" -x

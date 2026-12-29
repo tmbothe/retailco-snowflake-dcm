@@ -1,0 +1,67 @@
+name: DCM plan
+on:
+  pull_request:
+    branches: [main]
+    paths: ["projects/**", "shared/**", "ci/**"]
+ 
+permissions:
+  id-token: write          # required for OIDC
+  contents: read
+ 
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      projects: ${{ steps.changed.outputs.projects }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Shared macros and definitions are in sync
+        run: python ci/sync_shared.py --check
+      - id: changed
+        run: echo "projects=$(python ci/changed_projects.py origin/${{ github.base_ref }} HEAD)" >> "$GITHUB_OUTPUT"
+ 
+  plan:
+    needs: detect
+    if: needs.detect.outputs.projects != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        project: ${{ fromJSON(needs.detect.outputs.projects) }}
+        env:
+          - { target: DEV,  environment: dev,       role: DCM_DATA_DEPLOYER }
+          - { target: PROD, environment: prod-plan, role: DCM_DATA_PLANNER }
+    name: plan ${{ matrix.project }} ${{ matrix.env.target }}
+    runs-on: ubuntu-latest
+    environment: ${{ matrix.env.environment }}
+    defaults:
+      run:
+        working-directory: projects/${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: snowflakedb/snowflake-actions@v3
+        with:
+          use-oidc: true
+          cli-version: "3.16"
+      - name: Plan
+        env:
+          SNOWFLAKE_ACCOUNT:   ${{ vars.SNOWFLAKE_ACCOUNT }}
+          SNOWFLAKE_USER:      ${{ vars.SNOWFLAKE_USER }}
+          SNOWFLAKE_ROLE:      ${{ matrix.env.role }}
+          SNOWFLAKE_WAREHOUSE: DCM_CI_WH
+        run: snow dcm plan --target ${{ matrix.env.target }} --save-output -x
+      - name: Block destructive drops
+        run: python "$GITHUB_WORKSPACE/ci/check_plan_drops.py" out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plan-${{ matrix.project }}-${{ matrix.env.target }}
+          path: projects/${{ matrix.project }}/out
+ 
+  plan-result:             # the only required status check on main
+    needs: [detect, plan]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+# .github/workflows/dcm-plan.yml
