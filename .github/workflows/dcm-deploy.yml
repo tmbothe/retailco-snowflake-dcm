@@ -3,21 +3,28 @@ name: DCM deploy
 on:
   push:
     branches: [main]
-    paths: ["data_platform/**"]
-concurrency: dcm-deploy                # one deployment at a time
- 
+    paths:
+      - "data_platform/**"
+      - "ci/**"
+      - ".github/workflows/dcm-deploy.yml"
+  workflow_dispatch:                     # allows a manual re-run from the Actions tab
+
+concurrency:
+  group: dcm-deploy                      # one deployment at a time
+  cancel-in-progress: false
+
 permissions:
   id-token: write
   contents: read
- 
+
 jobs:
   deploy-dev:
     runs-on: ubuntu-latest
-    environment: dev
+    environment: dev                     # vars + OIDC subject ...:environment:dev
     steps:
       - uses: actions/checkout@v4
       - uses: snowflakedb/snowflake-actions@v3
-        with: { use-oidc: true, cli-version: "3.16" }
+        with: { use-oidc: true, cli-version: "3.36" }
       - name: Plan, guard, deploy DEV
         env:
           SNOWFLAKE_ACCOUNT:   ${{ vars.SNOWFLAKE_ACCOUNT }}
@@ -25,21 +32,21 @@ jobs:
           SNOWFLAKE_ROLE:      DCM_DATA_DEPLOYER
           SNOWFLAKE_WAREHOUSE: DCM_CI_WH
         run: |
-          snow dcm plan   --from data_platform --target DEV --save-output -x
-          python ci/check_plan_drops.py data_platform/out
+          test -n "$SNOWFLAKE_ACCOUNT" || { echo "vars.SNOWFLAKE_ACCOUNT is empty for environment dev"; exit 1; }
+          snow dcm plan --from data_platform --target DEV --save-output -x
+          PLAN_DIR=$( [ -d data_platform/out ] && echo data_platform/out || echo out )
+          ls -R "$PLAN_DIR"
+          python ci/check_plan_drops.py "$PLAN_DIR"
           snow dcm deploy --from data_platform --target DEV --alias "${{ github.sha }}" -x
- 
+
   deploy-prod:
     needs: deploy-dev
     runs-on: ubuntu-latest
-    environment: dev  
-    permissions:
-      id-token: write
-      contents: read                # required reviewers approve here
+    environment: prod                    # PROD vars, OIDC subject ...:environment:prod, reviewer gate
     steps:
       - uses: actions/checkout@v4
       - uses: snowflakedb/snowflake-actions@v3
-        with: { use-oidc: true, cli-version: "3.16" }
+        with: { use-oidc: true, cli-version: "3.36" }
       - name: Plan, guard, deploy PROD
         env:
           SNOWFLAKE_ACCOUNT:   ${{ vars.SNOWFLAKE_ACCOUNT }}
@@ -47,6 +54,9 @@ jobs:
           SNOWFLAKE_ROLE:      DCM_DATA_DEPLOYER
           SNOWFLAKE_WAREHOUSE: DCM_CI_WH
         run: |
-          snow dcm plan   --from data_platform --target PROD --save-output -x
-          python ci/check_plan_drops.py data_platform/out
+          test -n "$SNOWFLAKE_ACCOUNT" || { echo "vars.SNOWFLAKE_ACCOUNT is empty for environment prod"; exit 1; }
+          snow dcm plan --from data_platform --target PROD --save-output -x
+          PLAN_DIR=$( [ -d data_platform/out ] && echo data_platform/out || echo out )
+          ls -R "$PLAN_DIR"
+          python ci/check_plan_drops.py "$PLAN_DIR"
           snow dcm deploy --from data_platform --target PROD --alias "${{ github.sha }}" -x
